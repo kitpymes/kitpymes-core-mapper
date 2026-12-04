@@ -151,6 +151,10 @@ Benchmark contra AutoMapper 12.0.1 (MIT; la que usaba el backend, de antes del c
 
 En memoria, la librería cuesta lo que una llamada a una interfaz, porque el mapeo es el código que escribe quien la usa. En una consulta manda EF Core: las tres formas cuestan lo mismo (la memoria de EF varía unos KB entre ejecuciones), y un test comprueba que el SQL de `ProjectTo` es el mismo que el del `Select` escrito a mano. La expansión de una `IProjection` se hace una vez por instancia y queda en caché.
 
+## Notas de versión
+
+Qué cambia en cada versión, en [RELEASE_NOTES.txt](https://github.com/kitpymes/kitpymes-core-mapper/blob/master/docs/RELEASE_NOTES.txt).
+
 ## Licencia
 
 MIT.
