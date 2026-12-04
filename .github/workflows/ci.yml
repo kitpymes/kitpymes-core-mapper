@@ -15,7 +15,7 @@ permissions:
 # Una subida nueva a la misma rama cancela la ejecución anterior, salvo en master:
 # allí no se corta nunca una publicación a medias.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 env:
