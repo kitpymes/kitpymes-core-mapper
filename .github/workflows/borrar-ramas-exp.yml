@@ -1,0 +1,50 @@
+name: borrar-ramas-exp
+
+# Borra las ramas exp/** (experimentos que no se fusionan nunca) cuyo último commit
+# tiene más de DIAS días. Corre una vez al día y se puede lanzar a mano; a mano,
+# con "simular" no borra nada y sólo dice qué borraría.
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      simular:
+        description: 'Sólo listar, sin borrar'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: borrar-ramas-exp
+  cancel-in-progress: false
+
+jobs:
+  borrar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      DIAS: 2
+      SIMULAR: ${{ github.event_name == 'workflow_dispatch' && inputs.simular }}
+    steps:
+      - name: Borrar las ramas exp/ viejas
+        run: |
+          set -euo pipefail
+          limite=$(date -u -d "-${DIAS} days" +%s)
+          gh api --paginate "repos/${REPO}/branches?per_page=100" --jq '.[] | select(.name | startswith("exp/")) | "\(.name) \(.commit.sha)"' |
+          while read -r rama sha; do
+            fecha=$(gh api "repos/${REPO}/commits/${sha}" --jq '.commit.committer.date')
+            if [ "$(date -u -d "$fecha" +%s)" -lt "$limite" ]; then
+              if [ "$SIMULAR" = "true" ]; then
+                echo "Borraría ${rama} (último commit ${fecha})"
+              else
+                gh api -X DELETE "repos/${REPO}/git/refs/heads/${rama}"
+                echo "Borrada ${rama} (último commit ${fecha})"
+              fi
+            else
+              echo "Se queda ${rama} (último commit ${fecha})"
+            fi
+          done
