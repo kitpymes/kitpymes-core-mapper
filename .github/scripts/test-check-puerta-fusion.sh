@@ -58,4 +58,12 @@ caso 'auto-merge con . fichero'          auto-merge.yml  "0,/^$S/s##$S\n        
 caso 'sin la lista blanca de MSBuild'    auto-merge.yml  's#no "el PR \#\$numero cambia MSBuild más allá de la versión#echo "#' 'ya no tiene la línea de la puerta'
 caso 'MSBuild sin mirar el patch null'   auto-merge.yml  's#.status != "modified" or .patch == null#.status == "nada"#' 'ya no tiene la línea de la puerta'
 caso 'ficheros de otro PR'               auto-merge.yml  's#repos/$REPO/pulls/$numero/files#repos/$REPO/pulls/1/files#' 'ya no tiene la línea de la puerta'
+caso 'id-token en build-test'            ci.yml          '0,/^    runs-on: ubuntu-latest/s##    permissions:\n      id-token: write\n    runs-on: ubuntu-latest#' 'pide id-token'
+caso 'publish sin el entorno'            ci.yml          '/^  publish:/,/^  comprobar-nuget:/ { /^    environment: nuget/d }' 'el job publish no tiene environment: nuget'
+caso 'publish con checkout'              ci.yml          's#^      - uses: actions/download-artifact@v7#      - uses: actions/checkout@v7\n      - uses: actions/download-artifact@v7#' 'el job publish hace checkout'
+caso 'checkout con credenciales'         ci.yml          '0,/persist-credentials: false/{/persist-credentials: false/d}' 'checkout sin persist-credentials'
+caso 'id-token en el fichero'            ci.yml          's#^permissions:#permissions:\n  id-token: write#' 'permisos del fichero'
+caso 'write-all en un job'               ci.yml          '0,/^    runs-on: ubuntu-latest/s##    permissions: write-all\n    runs-on: ubuntu-latest#' 'pide write-all'
+caso 'entorno nuget en build-test'       ci.yml          '0,/^    runs-on: ubuntu-latest/s##    environment: nuget\n    runs-on: ubuntu-latest#' 'declara un entorno'
+caso 'comprobar-nuget sin el entorno'    ci.yml          '/^  comprobar-nuget:/,$ { /^    environment: nuget/d }' 'el job comprobar-nuget no tiene environment: nuget'
 exit "$mal"

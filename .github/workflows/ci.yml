@@ -30,6 +30,8 @@ jobs:
       existe: ${{ steps.mirar.outputs.existe }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - id: mirar
         run: |
@@ -42,6 +44,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       # La puerta de fusión (auto-merge.yml) no ve código de la rama y el código de la rama no ve el token;
       # y su decisión se prueba contra PRs falsos. Cada comprobación se prueba también contra casos malos.
@@ -53,6 +57,9 @@ jobs:
 
       - name: Probar la decisión de la puerta contra PRs falsos
         run: bash .github/scripts/test-decision-puerta.sh .github/workflows
+
+      - name: Probar la comprobación de los paquetes antes de publicar
+        run: bash .github/scripts/test-publicacion.sh .github/workflows
 
       - uses: actions/setup-dotnet@v6
         with:
@@ -164,6 +171,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-dotnet@v6
         with:
@@ -224,6 +233,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-dotnet@v6
         with:
@@ -272,6 +283,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-dotnet@v6
         with:
@@ -284,39 +297,21 @@ jobs:
         if: always()
         run: find BenchmarkDotNet.Artifacts -name '*-report-github.md' -exec cat {} + | tee -a "$GITHUB_STEP_SUMMARY" || true
 
-  # En cada rama (lo que luego es un PR) comprueba que nuget.org confía en este repo
-  # (política de Trusted Publishing). Sin ella, fusionar un cambio de versión fallaría al
-  # publicar; así se ve antes de fusionar. No publica nada: pide una clave temporal y la descarta.
-  nuget-policy:
-    needs: libreria
-    if: needs.libreria.outputs.existe == 'true' && github.ref != 'refs/heads/master'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - name: Comprobar la política de NuGet
-        id: login
-        uses: NuGet/login@v1
-        with:
-          user: kitpymes
-
-      - name: Avisar si falta la política
-        if: failure()
-        run: |
-          echo "::error::Falta la política de Trusted Publishing de este repo en nuget.org (cuenta Kitpymes): owner kitpymes, repositorio ${{ github.event.repository.name }}, workflow ci.yml, sin entorno, glob Kitpymes.Core.Mapper*. Sin ella no se puede publicar."
-          exit 1
-
-  publish:
+  # Empaqueta sin permisos ni credenciales (ejecuta MSBuild del repo) y deja los paquetes para publish.
+  pack:
     # Sólo en master y sólo si los tests han pasado.
     if: github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.libreria.outputs.existe == 'true'
     needs: [libreria, build-test]
     runs-on: ubuntu-latest
     permissions:
-      contents: write   # crear la etiqueta y la release
-      id-token: write   # Trusted Publishing: nuget.org da una clave temporal sin guardar ninguna aquí
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      publicar: ${{ steps.version.outputs.publicar }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-dotnet@v6
         with:
@@ -350,22 +345,114 @@ jobs:
         if: steps.version.outputs.publicar == 'true'
         run: dotnet pack $LIBRERIA/$LIBRERIA.csproj -c Release -o artifacts
 
-      - name: Iniciar sesión en NuGet (clave temporal de 1 hora)
+      - name: Guardar los paquetes y las notas para publish
         if: steps.version.outputs.publicar == 'true'
+        run: mv notas.md artifacts/notas.md
+
+      - uses: actions/upload-artifact@v7
+        if: steps.version.outputs.publicar == 'true'
+        with:
+          name: paquetes
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 7
+
+  # Publica lo que dejó pack, sin descargar ni ejecutar código del repo. Es el único job con id-token, y corre
+  # en el entorno nuget, restringido a master: la política de nuget.org exige ese entorno, así que una rama no
+  # puede pedir una clave de NuGet aunque cambie este fichero (Sebastián, 04/12).
+  publish:
+    needs: pack
+    if: needs.pack.outputs.publicar == 'true'
+    runs-on: ubuntu-latest
+    environment: nuget
+    permissions:
+      contents: write   # crear la etiqueta y la release
+      id-token: write   # Trusted Publishing: nuget.org da una clave temporal sin guardar ninguna aquí
+    env:
+      VERSION: ${{ needs.pack.outputs.version }}
+      PAQUETES: Kitpymes.Core.Mapper   # los ids que publica este repo, ni uno más ni uno menos
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: paquetes
+          path: paquetes
+
+      # Lo que se publica tiene que ser lo que dice Pack.Build.props, leído como texto en el commit que se
+      # publica (sin MSBuild): exactamente los paquetes de PAQUETES, todos con esa versión.
+      - name: Comprobar los paquetes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          props="$RUNNER_TEMP/Pack.Build.props"
+          gh api "repos/$GITHUB_REPOSITORY/contents/docs/props/Pack.Build.props?ref=$GITHUB_SHA" --jq '.content' | base64 -d > "$props"
+          esperada=$(grep -oP '^[ \t]*<Version>\K[0-9][0-9A-Za-z.+-]*(?=</Version>[ \t\r]*$)' "$props" || true)
+          [ -n "$esperada" ] && [ "$(wc -l <<< "$esperada")" = 1 ] \
+            || { echo "::error::Pack.Build.props no tiene exactamente una <Version> legible."; exit 1; }
+          [ "$esperada" = "$VERSION" ] || { echo "::error::pack dice $VERSION y Pack.Build.props $esperada."; exit 1; }
+          shopt -s nullglob
+          paquetes=(paquetes/*.nupkg)
+          [ "${#paquetes[@]}" -gt 0 ] || { echo "::error::No hay paquetes que publicar."; exit 1; }
+          for p in "${paquetes[@]}"; do
+            unzip -Z1 "$p" > "$RUNNER_TEMP/contenido.txt"
+            nuspecs=$(grep -cE '^[^/]+\.nuspec$' "$RUNNER_TEMP/contenido.txt" || true)
+            [ "$nuspecs" = 1 ] || { echo "::error::$p no tiene un único .nuspec ($nuspecs)."; exit 1; }
+            unzip -p "$p" "$(grep -E '^[^/]+\.nuspec$' "$RUNNER_TEMP/contenido.txt")" > "$RUNNER_TEMP/nuspec.xml"
+            id=$(grep -m1 -oP '<id>\K[^<]+' "$RUNNER_TEMP/nuspec.xml" || true)
+            version=$(grep -m1 -oP '<version>\K[^<]+' "$RUNNER_TEMP/nuspec.xml" || true)
+            [[ " $PAQUETES " == *" $id "* ]] || { echo "::error::$p: el paquete '$id' no es de este repo ($PAQUETES)."; exit 1; }
+            [ "$version" = "$esperada" ] || { echo "::error::$p: versión '$version', se esperaba $esperada."; exit 1; }
+            [ "$(basename "$p")" = "$id.$version.nupkg" ] || { echo "::error::$p no se llama $id.$version.nupkg."; exit 1; }
+            echo "Se publica $id $version."
+            vistos="${vistos:-} $id"
+          done
+          for esperado in $PAQUETES; do
+            [ "$(tr ' ' '\n' <<< "$vistos" | grep -cxF "$esperado" || true)" = 1 ] \
+              || { echo "::error::El paquete $esperado no está exactamente una vez."; exit 1; }
+          done
+          [ -s paquetes/notas.md ] || { echo "::error::Faltan las notas de la versión."; exit 1; }
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Iniciar sesión en NuGet (clave temporal de 1 hora)
         uses: NuGet/login@v1
         id: login
         with:
           user: kitpymes
 
+      - name: Avisar si falta la política
+        if: failure() && steps.login.outcome == 'failure'
+        run: |
+          echo "::error::nuget.org no da la clave. La política de Trusted Publishing de este repo (cuenta Kitpymes) tiene que ser: owner kitpymes, repositorio ${{ github.event.repository.name }}, workflow ci.yml, entorno nuget."
+          exit 1
+
       - name: Publicar en NuGet
-        if: steps.version.outputs.publicar == 'true'
-        run: dotnet nuget push "artifacts/*.nupkg" --api-key ${{ steps.login.outputs.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate
+        run: dotnet nuget push "paquetes/*.nupkg" --api-key ${{ steps.login.outputs.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate
 
       # Después de NuGet: si algo falla antes, no queda una release de un paquete que no existe.
       - name: Crear etiqueta y release en GitHub
-        if: steps.version.outputs.publicar == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+        run: gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file paquetes/notas.md
+
+  # Lanzado a mano en master (Actions → ci → Run workflow): comprueba que nuget.org da la clave a este repo con el
+  # entorno nuget, sin publicar nada. Sustituye a nuget-policy, que pedía id-token en cada rama.
+  comprobar-nuget:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    environment: nuget
+    permissions:
+      id-token: write
+    steps:
+      - name: Pedir una clave a nuget.org (se descarta)
+        uses: NuGet/login@v1
+        with:
+          user: kitpymes
+
+      - name: Avisar si falta la política
+        if: failure()
         run: |
-          version="${{ steps.version.outputs.version }}"
-          gh release create "v$version" --target "$GITHUB_SHA" --title "v$version" --notes-file notas.md
+          echo "::error::nuget.org no da la clave. La política de Trusted Publishing de este repo (cuenta Kitpymes) tiene que ser: owner kitpymes, repositorio ${{ github.event.repository.name }}, workflow ci.yml, entorno nuget."
+          exit 1

@@ -8,9 +8,11 @@
 #    intérpretes, ni gh run / gh pr checkout / gh repo / gh workflow / gh release;
 # 4. siguen en auto-merge.yml las líneas que hacen de puerta (ficheros sensibles, lista completa, versión
 #    mayor, SHA, rebase), y ci.yml tiene bloque permissions.
-# ci.yml sí pide escritura (contents e id-token) en el job que publica, que sólo corre en master: por eso aquí
-# no se comprueba, a diferencia del frontend. Lo que impide que una rama lo cambie y se fusione sola es que
-# .github/** no se fusiona solo.
+# 5. en ci.yml, sólo publish y comprobar-nuget piden id-token o usan el entorno nuget (restringido a master: la
+#    política de nuget.org lo exige), los dos con "environment: nuget" y sin checkout; nada de id-token ni
+#    write-all a nivel del fichero; y ningún checkout deja credenciales (persist-credentials: false).
+# ci.yml sí pide escritura en publish, que sólo corre en master. Lo que impide que una rama lo cambie y se
+# fusione sola es que .github/** no se fusiona solo; y aunque lo cambie, sin el entorno nuget.org no da clave.
 # Es una lista negra: protege contra descuidos, no es una garantía.
 # Las líneas de comentario no cuentan. Uso: check-puerta-fusion.sh <carpeta de workflows>. Sale con 1 si algo falla.
 set -uo pipefail
@@ -64,6 +66,29 @@ grep -q 'continue-on-error' "$amc" && falla "auto-merge.yml usa continue-on-erro
 
 grep -qE '^permissions:' "$cic" || falla "ci.yml no tiene bloque permissions: (cogería los permisos por defecto del repo)."
 
+# Publicación: id-token y el entorno nuget sólo en publish y comprobar-nuget, los dos con el entorno y sin
+# checkout; nada de id-token ni write-all a nivel del fichero; checkouts sin credenciales.
+awk '
+  function nuget(j) { return j == "publish" || j == "comprobar-nuget" }
+  /^jobs:/ { enjobs = 1; next }
+  !enjobs && /id-token|write-all/ { print "permisos del fichero: " $0 }
+  enjobs && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { job = $1; sub(":", "", job); next }
+  enjobs && /write-all/ { print "el job " job " pide write-all" }
+  enjobs && /id-token/ && !nuget(job) { print "el job " job " pide id-token" }
+  enjobs && /environment:/ && !nuget(job) { print "el job " job " declara un entorno: " $0 }
+  enjobs && nuget(job) && /^    environment:[[:space:]]*nuget[[:space:]]*$/ { entorno[job] = 1 }
+  enjobs && nuget(job) && /actions\/checkout/ { print "el job " job " hace checkout" }
+  enjobs && nuget(job) { visto[job] = 1 }
+  /actions\/checkout@/ { pendiente = NR }
+  pendiente && /persist-credentials:[[:space:]]*false/ && NR - pendiente <= 3 { pendiente = 0 }
+  pendiente && NR - pendiente > 3 { print "checkout sin persist-credentials: false en la línea " pendiente; pendiente = 0 }
+  END {
+    if (pendiente) print "checkout sin persist-credentials: false en la línea " pendiente
+    if (!("publish" in visto)) print "no hay job publish"
+    for (j in visto) if (!(j in entorno)) print "el job " j " no tiene environment: nuget"
+  }' "$cic" > "$lineas"
+[ -s "$lineas" ] && { sed 's/^/  /' "$lineas"; falla "ci.yml: publicación o checkouts fuera de la norma (líneas de arriba)."; }
+
 # Las líneas de auto-merge.yml que hacen de puerta tienen que seguir ahí.
 for linea in \
   'merge_method=rebase -f sha="$SHA_CI"' \
@@ -79,5 +104,5 @@ for linea in \
   grep -qF -- "$linea" "$amc" || falla "auto-merge.yml ya no tiene la línea de la puerta: $linea"
 done
 
-[ "$mal" = 0 ] && echo "Puerta de fusión: separada del código de la rama, con el token en el entorno automerge."
+[ "$mal" = 0 ] && echo "Puerta de fusión: separada del código de la rama, con el token en el entorno automerge; publicación sólo con el entorno nuget."
 exit "$mal"
