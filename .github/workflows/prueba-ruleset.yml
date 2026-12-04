@@ -1,0 +1,57 @@
+name: prueba-ruleset
+
+# Prueba de una vez (04/12): con el ruleset de master, el token de Actions de una rama
+# no puede ni mover master ni fusionar un PR. Sólo sale en verde si GitHub lo rechaza
+# citando el ruleset; cualquier otro rechazo es inconcluso y sale en rojo.
+
+on:
+  push:
+    branches: [exp/prueba-ruleset]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  probar:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      DOC: exp/prueba-ruleset-doc
+    steps:
+      - name: Mover master con el token de Actions
+        run: |
+          sha=$(gh api "repos/$REPO/git/ref/heads/$DOC" --jq .object.sha)
+          base=$(gh api "repos/$REPO/compare/master...$DOC" --jq .status)
+          [ "$base" = "ahead" ] || { echo "::error::Inconcluso: la rama de prueba no está justo delante de master ($base)."; exit 1; }
+          if gh api -X PATCH "repos/$REPO/git/refs/heads/master" -f sha="$sha" -F force=false > salida.txt 2>&1; then
+            echo "::error::El token de Actions ha movido master: el ruleset no protege."; cat salida.txt; exit 1
+          fi
+          cat salida.txt
+          grep -qi 'rule' salida.txt || { echo "::error::Inconcluso: rechazado, pero no por el ruleset."; exit 1; }
+          echo "Rechazado por el ruleset, como se esperaba."
+
+      - name: Fusionar un PR con el token de Actions
+        id: pr
+        run: |
+          numero=$(gh api "repos/$REPO/pulls" -f title="prueba del ruleset (se cierra sola)" -f head="$DOC" -f base=master -f body="Prueba: el token de Actions no debe poder fusionar este PR." --jq .number)
+          echo "numero=$numero" >> "$GITHUB_OUTPUT"
+          gh api "repos/$REPO/issues/$numero/labels" -f "labels[]=espera-sebastian" > /dev/null
+          echo "PR #$numero, con espera-sebastian para que auto-merge no lo toque."
+          m=null
+          for i in $(seq 1 24); do
+            m=$(gh api "repos/$REPO/pulls/$numero" --jq '.mergeable // "null"'); [ "$m" != "null" ] && break; sleep 5
+          done
+          [ "$m" = "true" ] || { echo "::error::Inconcluso: GitHub no da el PR por fusionable ($m)."; exit 1; }
+          if gh api -X PUT "repos/$REPO/pulls/$numero/merge" -f merge_method=rebase > salida.txt 2>&1; then
+            echo "::error::El token de Actions ha fusionado el PR #$numero: el ruleset no protege."; cat salida.txt; exit 1
+          fi
+          cat salida.txt
+          grep -qi 'rule' salida.txt || { echo "::error::Inconcluso: rechazado, pero no por el ruleset."; exit 1; }
+          echo "Rechazado por el ruleset, como se esperaba."
+
+      - name: Cerrar el PR de prueba
+        if: always() && steps.pr.outputs.numero != ''
+        run: gh api -X PATCH "repos/$REPO/pulls/${{ steps.pr.outputs.numero }}" -f state=closed > /dev/null && echo "PR cerrado."
