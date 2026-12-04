@@ -104,5 +104,18 @@ for linea in \
   grep -qF -- "$linea" "$amc" || falla "auto-merge.yml ya no tiene la línea de la puerta: $linea"
 done
 
+
+# 6. auto-merge.yml mira las marcas de herramientas con la misma expresión que check-marcas.sh (Sebastián, 04/12):
+#    al decidir (título, descripción y todos los commits) y otra vez justo antes de fusionar (título y descripción).
+patron=$(grep -E "^MARCAS='" "$(dirname "$0")/check-marcas.sh" | sed -E "s/^MARCAS='(.*)'$/\1/")
+[ -n "$patron" ] || falla "no encuentro MARCAS en check-marcas.sh."
+[ "$(grep -cF -- "marcas='$patron'" "$amc")" = "2" ] || falla "auto-merge.yml no mira las marcas con la expresión de check-marcas.sh ($patron), al decidir y antes de fusionar."
+[ "$(grep -c "marcas=" "$amc")" = "2" ] || falla "auto-merge.yml define las marcas más de dos veces o con otra expresión."
+grep -qF -- 'no "no se pudo leer la lista completa de commits' "$amc" || falla "auto-merge.yml ya no comprueba que lee todos los commits del PR."
+grep -qF -- 'lleva ahora una marca de herramientas' "$amc" || falla "auto-merge.yml ya no vuelve a mirar las marcas antes de fusionar."
+grep -qF -- 'grep -iE "$marcas" "$textos" > /dev/null && no' "$amc" || falla "auto-merge.yml ya no rechaza los PR con marcas."
+grep -qE '^      JOBS_EN_VERDE:.*\bmarcas\b' "$amc" || falla "auto-merge.yml no exige el job marcas en verde (JOBS_EN_VERDE)."
+grep -qE '^  marcas:' "$cic" || falla "ci.yml no tiene el job marcas."
+
 [ "$mal" = 0 ] && echo "Puerta de fusión: separada del código de la rama, con el token en el entorno automerge; publicación sólo con el entorno nuget."
 exit "$mal"

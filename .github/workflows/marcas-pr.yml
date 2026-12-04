@@ -1,0 +1,26 @@
+name: marcas-pr
+
+# El título y la descripción del PR no llevan marcas de herramientas (Sebastián, 04/12). Avisa en el PR cuando una
+# persona lo abre, lo edita o sube a la rama: los que abre auto-pr.yml con github.token no lanzan este workflow.
+# No es la garantía y no decide la fusión: la puerta mira título, descripción y commits al decidir y justo antes de fusionar.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  marcas-pr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Sin marcas en el título ni en la descripción
+        env:
+          TITULO: ${{ github.event.pull_request.title }}
+          CUERPO: ${{ github.event.pull_request.body }}
+        run: printf '%s\n%s\n' "$TITULO" "$CUERPO" | bash .github/scripts/check-marcas.sh "el título y la descripción del PR"

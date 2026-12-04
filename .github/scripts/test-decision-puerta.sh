@@ -47,6 +47,7 @@ ruta="${ruta%%\?*}"
 case "$ruta" in
   repos/*/pulls) f=lista.json ;;
   repos/*/pulls/*/files) f=ficheros.json ;;
+  repos/*/pulls/*/commits) f=commits.json ;;
   repos/*/pulls/*) f=pr.json ;;
   repos/*/actions/runs/*/jobs) f=jobs.json ;;
   repos/*/issues/*/comments) f=comentarios.json ;;
@@ -60,8 +61,8 @@ chmod +x "$tmp/bin/gh"
 base() {
   local d="$1"; mkdir -p "$d"
   jq -n '{number: 7, head: {repo: {full_name: "kitpymes/prueba"}, sha: "abc123"}, user: {login: "github-actions[bot]"},
-          draft: false, labels: [], changed_files: 2}' > "$d/pr.json"
-  jq -s '.' "$d/pr.json" > "$d/lista.json"
+          draft: false, labels: [], changed_files: 2, commits: 1, title: "feat: algo", body: "Qué cambia y por qué."}' > "$d/pr.json"
+  jq -s 'map(del(.commits, .changed_files))' "$d/pr.json" > "$d/lista.json"
   jq -n --arg j "$jobs_en_verde" '{jobs: ($j | split(" ") | map(select(. != "") | {name: ., conclusion: "success"}))}' > "$d/jobs.json"
   jq -n '[
     {filename: "src/Clase.cs", status: "modified", patch: "@@ -1 +1 @@\n-a\n+b"},
@@ -69,6 +70,8 @@ base() {
      patch: "@@ -5,3 +5,3 @@\n     <PropertyGroup>\n-        <Version>2.0.1</Version>\n+        <Version>2.1.0</Version>\n     </PropertyGroup>"}
   ]' > "$d/ficheros.json"
   echo '[]' > "$d/comentarios.json"
+  jq -n '[{commit: {message: "feat: algo\n\nQué cambia.", author: {name: "Sebastian R Ferrari", email: "sferrari.net@gmail.com"},
+           committer: {name: "Sebastian R Ferrari", email: "sferrari.net@gmail.com"}}}]' > "$d/commits.json"
 }
 # Añade un fichero al PR (y sube changed_files).
 anade() { local d="$1"; jq --argjson f "$2" '. + [$f]' "$d/ficheros.json" > "$d/x" && mv "$d/x" "$d/ficheros.json"
@@ -166,18 +169,31 @@ nuevo; jq 'map(if .filename == "docs/props/Pack.Build.props" then .status = "ren
        caso 'props creado por renombrado' false "$M (docs/props/Pack.Build.props"
 nuevo; jq '.jobs += [{name: "malo\n::set-output name=fusionar::true", conclusion: "failure"}]' "$d/jobs.json" > "$d/x" && mv "$d/x" "$d/jobs.json"
        caso 'nombre de job con un comando' false 'jobs de la ci sin verde: malo  set-output'
-nuevo; jq '.user.login = "alguien"' "$d/pr.json" > "$d/x" && mv "$d/x" "$d/pr.json"; jq -s '.' "$d/pr.json" > "$d/lista.json"
+nuevo; jq '.user.login = "alguien"' "$d/pr.json" > "$d/x" && mv "$d/x" "$d/pr.json"; jq -s 'map(del(.commits, .changed_files))' "$d/pr.json" > "$d/lista.json"
        caso 'PR que no abrió auto-pr' false 'no lo abrió auto-pr.yml'
-nuevo; jq '.head.repo.full_name = "otro/fork"' "$d/pr.json" > "$d/x" && mv "$d/x" "$d/pr.json"; jq -s '.' "$d/pr.json" > "$d/lista.json"
+nuevo; jq '.head.repo.full_name = "otro/fork"' "$d/pr.json" > "$d/x" && mv "$d/x" "$d/pr.json"; jq -s 'map(del(.commits, .changed_files))' "$d/pr.json" > "$d/lista.json"
        caso 'rama de un fork' false 'no es de este repo'
-nuevo; jq '.head.sha = "otro"' "$d/pr.json" > "$d/x" && mv "$d/x" "$d/pr.json"; jq -s '.' "$d/pr.json" > "$d/lista.json"
+nuevo; jq '.head.sha = "otro"' "$d/pr.json" > "$d/x" && mv "$d/x" "$d/pr.json"; jq -s 'map(del(.commits, .changed_files))' "$d/pr.json" > "$d/lista.json"
        caso 'commit más nuevo' false 'tiene commits más nuevos'
-nuevo; jq '.labels = [{name: "espera-sebastian"}]' "$d/pr.json" > "$d/x" && mv "$d/x" "$d/pr.json"; jq -s '.' "$d/pr.json" > "$d/lista.json"
+nuevo; jq '.labels = [{name: "espera-sebastian"}]' "$d/pr.json" > "$d/x" && mv "$d/x" "$d/pr.json"; jq -s 'map(del(.commits, .changed_files))' "$d/pr.json" > "$d/lista.json"
        caso 'etiqueta espera-sebastian' false 'tiene la etiqueta espera-sebastian'
 nuevo; RESULTADO=failure caso 'ci en rojo' false "terminó en 'failure'"
 nuevo; primero=${jobs_en_verde%% *}; jq --arg j "$primero" '.jobs |= map(if .name == $j then .conclusion = "skipped" else . end)' "$d/jobs.json" > "$d/x" && mv "$d/x" "$d/jobs.json"
        caso 'job obligatorio omitido' false "el job $primero no está en verde"
 nuevo; echo '[]' > "$d/lista.json"; caso 'sin PR' false 'no tiene un PR abierto'
+
+# Marcas de herramientas: en el título, la descripción, un mensaje o un autor de commit (Sebastián, 04/12).
+K='lleva una marca de herramientas'
+nuevo; jq '.title = "feat: algo (Claude)"' "$d/pr.json" > "$d/x" && mv "$d/x" "$d/pr.json"; jq -s 'map(del(.commits, .changed_files))' "$d/pr.json" > "$d/lista.json"
+       caso 'marca en el título' false "$K"
+nuevo; jq '.body = "texto\n\nGenerated with Claude Code"' "$d/pr.json" > "$d/x" && mv "$d/x" "$d/pr.json"; jq -s 'map(del(.commits, .changed_files))' "$d/pr.json" > "$d/lista.json"
+       caso 'marca en la descripción' false "$K"
+nuevo; jq '.[0].commit.message += "\n\nCo-Authored-By: x <noreply@anthropic.com>"' "$d/commits.json" > "$d/x" && mv "$d/x" "$d/commits.json"
+       caso 'marca en un commit' false "$K"
+nuevo; jq '.[0].commit.author.name = "claude"' "$d/commits.json" > "$d/x" && mv "$d/x" "$d/commits.json"
+       caso 'marca en el autor' false "$K"
+nuevo; jq '.commits = 2' "$d/pr.json" > "$d/x" && mv "$d/x" "$d/pr.json"; jq -s 'map(del(.commits, .changed_files))' "$d/pr.json" > "$d/lista.json"
+       caso 'lista de commits incompleta' false 'no se pudo leer la lista completa de commits'
 
 # El comentario no se repite si ya está.
 nuevo; anade "$d" '{"filename": ".github/workflows/ci.yml", "status": "modified", "patch": "x"}'
@@ -203,7 +219,9 @@ if [ -z "${PRUEBA_DE_LA_PRUEBA:-}" ]; then
   romper 'sin la mayor' 's#if \[ "${despues%%.\*}" != "${antes%%.\*}" \]; then#if false; then#' 'sube la mayor'
   romper 'sin lista blanca de MSBuild' 's#if \[ -n "$fueradelista" \]; then#if false; then#' 'versión con condición'
   romper 'MSBuild sin patch null' 's#.status != "modified" or .patch == null#.status == "nada"#' 'props sin diff'
-  romper 'sin lista completa' 's#|| no "no se pudo leer la lista completa#|| echo "no se pudo leer la lista completa#' 'lista de ficheros incompleta'
+  romper 'sin mirar las marcas' 's#grep -iE "$marcas" "$textos" > /dev/null \&\& no#true \&\& true#' 'marca en el título'
+  romper 'sin todos los commits' 's#|| no "no se pudo leer la lista completa de commits#|| echo "#' 'lista de commits incompleta'
+  romper 'sin lista completa' 's#|| no "no se pudo leer la lista completa de ficheros#|| echo "no se pudo leer la lista completa de ficheros#' 'lista de ficheros incompleta'
 fi
 
 exit "$mal"
