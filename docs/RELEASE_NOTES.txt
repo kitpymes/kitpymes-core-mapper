@@ -1,3 +1,7 @@
+# v.1.0.1
+- Sin cambios en el código ni en la API: el paquete es el mismo que el de la 1.0.0.
+- Desde esta versión, la pipeline valida cada paquete contra la 1.0.0 publicada (PackageValidationBaselineVersion): si un cambio rompe la API pública, el empaquetado falla antes de publicar.
+
 # v.1.0.0
 - Primera versión. Un solo paquete, sin ASP.NET Core ni Kitpymes.Core.Shared: depende sólo de Microsoft.Extensions.DependencyInjection.Abstractions 10.0.0.
 - IMapper<in TSource, out TDestination> (Map) para mapear en memoria e IProjection<TSource, TDestination> (Selector, una expresión) para proyectar un IQueryable. Separadas a propósito: una expresión con EF.Property no vale en memoria.
