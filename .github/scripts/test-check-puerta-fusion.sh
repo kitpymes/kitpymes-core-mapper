@@ -66,4 +66,11 @@ caso 'id-token en el fichero'            ci.yml          's#^permissions:#permis
 caso 'write-all en un job'               ci.yml          '0,/^    runs-on: ubuntu-latest/s##    permissions: write-all\n    runs-on: ubuntu-latest#' 'pide write-all'
 caso 'entorno nuget en build-test'       ci.yml          '0,/^    runs-on: ubuntu-latest/s##    environment: nuget\n    runs-on: ubuntu-latest#' 'declara un entorno'
 caso 'comprobar-nuget sin el entorno'    ci.yml          '/^  comprobar-nuget:/,$ { /^    environment: nuget/d }' 'el job comprobar-nuget no tiene environment: nuget'
+caso 'auto-merge sin mirar marcas'      auto-merge.yml  '/grep -iE "\$marcas" "\$textos"/d' 'ya no rechaza los PR con marcas'
+caso 'auto-merge con otra expresión'    auto-merge.yml  "s#marcas='(claude|anthropic)'#marcas='(xyz)'#" 'con la expresión de check-marcas.sh'
+caso 'auto-merge sin todos los commits' auto-merge.yml  '/no se pudo leer la lista completa de commits/d' 'lee todos los commits'
+caso 'auto-merge sin la segunda mirada'  auto-merge.yml  '/lleva ahora una marca de herramientas/d' 'vuelve a mirar las marcas antes de fusionar'
+caso 'auto-merge sin marcas al fusionar' auto-merge.yml  '0,/marcas=.(claude|anthropic)./!{/marcas=.(claude|anthropic)./d}' 'al decidir y antes de fusionar'
+caso 'marcas fuera de JOBS_EN_VERDE'     auto-merge.yml  's#^\(      JOBS_EN_VERDE:.*\) marcas$#\1#' 'no exige el job marcas'
+caso 'ci.yml sin el job marcas'          ci.yml          's#^  marcas:#  sin-marcas:#' 'no tiene el job marcas'
 exit "$mal"

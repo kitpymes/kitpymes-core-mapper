@@ -22,6 +22,26 @@ env:
   LIBRERIA: Kitpymes.Core.Mapper
 
 jobs:
+  # Ni los mensajes de commit de la rama ni sus autores llevan marcas de herramientas (Sebastián, 04/12).
+  # La descripción del PR la mira marcas-pr.yml, y la puerta de fusión lo vuelve a mirar todo antes de fusionar.
+  marcas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Comprobar el comprobador de marcas con sus casos malos
+        run: bash .github/scripts/test-check-marcas.sh
+
+      - name: Sin marcas en los commits de la rama
+        run: |
+          set -euo pipefail
+          base=$(git merge-base origin/master HEAD)
+          git log --format='%B%n%an %ae%n%cn %ce' "$base..HEAD" | bash .github/scripts/check-marcas.sh "los commits de la rama"
+
   # El primer commit de master sólo trae la pipeline, sin la librería: así no puede publicar nada
   # antes del primer PR. Sin la librería, los demás jobs se omiten.
   libreria:

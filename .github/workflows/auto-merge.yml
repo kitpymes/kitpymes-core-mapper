@@ -71,7 +71,7 @@ jobs:
       RUN_CI: ${{ github.event.workflow_run.id }}
       RESULTADO_CI: ${{ github.event.workflow_run.conclusion }}
       # Jobs de ci que tienen que estar en verde de verdad (no omitidos). Cambia según el repo.
-      JOBS_EN_VERDE: build-test pack-check mutation benchmark
+      JOBS_EN_VERDE: build-test pack-check mutation benchmark marcas
     steps:
       - name: Decidir si se fusiona
         id: decidir
@@ -97,6 +97,22 @@ jobs:
           [ "$(jq -r '.head.repo.full_name' <<< "$pr")" = "$REPO" ] || no "la rama del PR #$numero no es de este repo."
           [ "$(jq -r '.user.login' <<< "$pr")" = "github-actions[bot]" ] || no "el PR #$numero no lo abrió auto-pr.yml."
           [ "$(jq -r '.draft' <<< "$pr")" = "false" ] || no "el PR #$numero es un borrador."
+
+          # Ninguna marca de herramientas en el título, la descripción ni los commits del PR (Sebastián, 04/12).
+          # La misma expresión que .github/scripts/check-marcas.sh (lo comprueba check-puerta-fusion.sh).
+          marcas='(claude|anthropic)'
+          textos="$RUNNER_TEMP/textos-pr.txt"
+          jq -r '.title, (.body // "")' <<< "$pr" > "$textos"
+          commits="$RUNNER_TEMP/commits-pr.json"
+          gh api --paginate "repos/$REPO/pulls/$numero/commits?per_page=100" --jq '.[]' > "$commits"
+          # pulls/N/commits da como mucho 250 commits: si no llegan todos, no se fusiona.
+          # El número de commits sólo viene en la consulta de un PR, no en la lista de PRs (en la lista sale null).
+          total_commits=$(gh api "repos/$REPO/pulls/$numero" --jq '.commits')
+          [[ "$total_commits" =~ ^[0-9]+$ ]] || { echo "::error::La API no da el número de commits del PR #$numero ('$total_commits')."; exit 1; }
+          [ "$(jq -s 'length' "$commits")" = "$total_commits" ] \
+            || no "no se pudo leer la lista completa de commits del PR #$numero (tiene $total_commits)."
+          jq -r '.commit | .message, .author.name, .author.email, .committer.name, .committer.email' "$commits" >> "$textos"
+          grep -iE "$marcas" "$textos" > /dev/null && no "el PR #$numero lleva una marca de herramientas en el título, la descripción o los commits."
           [ "$RESULTADO_CI" = "success" ] || no "la ci del PR #$numero terminó en '$RESULTADO_CI'."
           [ "$(jq -r '.head.sha' <<< "$pr")" = "$SHA_CI" ] || no "el PR #$numero tiene commits más nuevos que el que pasó la ci."
           jq -e '.labels | map(.name) | index("espera-sebastian")' <<< "$pr" > /dev/null && no "el PR #$numero tiene la etiqueta espera-sebastian."
@@ -218,6 +234,16 @@ jobs:
           fi
           if [[ ",$etiquetas," == *",espera-sebastian,"* ]]; then
             echo "No se fusiona: el PR #$NUMERO tiene ahora la etiqueta espera-sebastian."
+            exit 0
+          fi
+
+          # El título y la descripción pudieron editarse mientras se decidía: se vuelven a mirar justo antes.
+          marcas='(claude|anthropic)'
+          if ! gh api "repos/$REPO/pulls/$NUMERO" --jq '.title, (.body // "")' > "$RUNNER_TEMP/textos-ahora.txt" 2>"$respuesta"; then
+            cat "$respuesta"; exit 1
+          fi
+          if grep -iE "$marcas" "$RUNNER_TEMP/textos-ahora.txt" > /dev/null; then
+            echo "No se fusiona: el PR #$NUMERO lleva ahora una marca de herramientas en el título o la descripción."
             exit 0
           fi
 
