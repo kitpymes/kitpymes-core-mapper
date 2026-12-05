@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # La puerta de fusión no puede ver código de la rama, ni el código de la rama ver el token (Sebastián, 27/11):
-# 1. ningún workflow salvo auto-merge.yml nombra secretos, de ninguna forma (secrets.X, secrets[...],
-#    toJSON(secrets), secrets: inherit): GitHub sólo borra de la memoria del runner los que el workflow no nombra;
+# 1. ningún workflow salvo auto-merge.yml y ci.yml nombra secretos, de ninguna forma (secrets.X, secrets[...],
+#    toJSON(secrets), secrets: inherit): GitHub sólo borra de la memoria del runner los que el workflow no nombra.
+#    ci.yml sólo nombra secrets.MARCAS_PATRON, y sólo en el job marcas (Sebastián, 05/12: el patrón de marcas no
+#    se escribe en el repo; no es una credencial);
 # 2. auto-merge.yml sólo nombra AUTOMERGE_TOKEN, y sólo en un job con "environment: automerge" (el entorno
-#    restringido a master donde vive el secreto);
+#    restringido a master donde vive el secreto), y MARCAS_PATRON, sólo en los jobs decidir y fusionar;
 # 3. auto-merge.yml no usa acciones (ningún uses:) ni descarga o ejecuta código: ni git, ni curl, ni
 #    intérpretes, ni gh run / gh pr checkout / gh repo / gh workflow / gh release;
 # 4. siguen en auto-merge.yml las líneas que hacen de puerta (ficheros sensibles, lista completa, versión
@@ -30,15 +32,38 @@ codigo() { local c="$tmp/$(basename "$1").codigo"; grep -vE '^[[:space:]]*#' "$1
 
 for f in "$dir"/*.yml "$dir"/*.yaml; do
   [ -f "$f" ] || continue
-  [ "$f" = "$am" ] && continue
-  grep -qiw 'secrets' "$(codigo "$f")" && falla "$(basename "$f") nombra secretos; sólo puede hacerlo auto-merge.yml."
+  [ "$f" = "$am" ] || [ "$f" = "$ci" ] && continue
+  grep -qiw 'secrets' "$(codigo "$f")" && falla "$(basename "$f") nombra secretos; sólo pueden auto-merge.yml y ci.yml."
 done
 
 amc=$(codigo "$am"); cic=$(codigo "$ci")
 todas=$(grep -oiw 'secrets' "$amc" | wc -l)
 token=$(grep -o 'secrets\.AUTOMERGE_TOKEN\b' "$amc" | wc -l)
-[ "$todas" -ge 1 ] && [ "$todas" = "$token" ] \
-  || falla "auto-merge.yml sólo puede nombrar AUTOMERGE_TOKEN, como secrets.AUTOMERGE_TOKEN ($todas menciones de secrets, $token del token)."
+patron=$(grep -o 'secrets\.MARCAS_PATRON\b' "$amc" | wc -l)
+[ "$token" -ge 1 ] && [ "$todas" = "$((token + patron))" ] \
+  || falla "auto-merge.yml sólo puede nombrar AUTOMERGE_TOKEN y MARCAS_PATRON, como secrets.X ($todas menciones de secrets, $token del token, $patron del patrón)."
+todas=$(grep -oiw 'secrets' "$cic" | wc -l)
+patron=$(grep -o 'secrets\.MARCAS_PATRON\b' "$cic" | wc -l)
+[ "$todas" = "$patron" ] || falla "ci.yml sólo puede nombrar MARCAS_PATRON, como secrets.MARCAS_PATRON ($todas menciones de secrets)."
+# El job marcas toma el patrón del secreto en sus dos pasos (commits y ficheros), y la ci no fija el SHA-256: con
+# MARCAS_SHA256 en la ci, check-marcas.sh aceptaría cualquier patrón.
+[ "$patron" -ge 2 ] || falla "ci.yml no toma MARCAS_PATRON del secreto en los dos pasos del job marcas."
+grep -q 'MARCAS_SHA256' "$cic" && falla "ci.yml fija MARCAS_SHA256: el SHA-256 sólo lo fijan check-marcas.sh y auto-merge.yml."
+grep -qE '(^|[^A-Za-z0-9_])MARCAS_PATRON=' "$(dirname "$0")/check-marcas.sh" && falla "check-marcas.sh asigna MARCAS_PATRON."
+
+# Sin anclas ni alias de YAML: con ellos, un env del job marcas o de decidir se copiaría a otro job sin nombrar
+# el secreto, y las reglas de arriba no lo verían.
+grep -nE '(:[[:space:]]+|^[[:space:]]*-[[:space:]]+)[&*][A-Za-z0-9_-]+[[:space:]]*$|<<:' "$amc" "$cic" | sed 's/^/  /' > "$lineas"
+[ -s "$lineas" ] && { cat "$lineas"; falla "anclas o alias de YAML en auto-merge.yml o ci.yml (líneas de arriba)."; }
+
+# MARCAS_PATRON, sólo en los jobs que miran marcas: marcas en ci.yml; decidir y fusionar en auto-merge.yml.
+enjob() { awk -v permitidos="$2" '
+  BEGIN { n = split(permitidos, p, " "); for (i = 1; i <= n; i++) ok[p[i]] = 1 }
+  /^jobs:/ { enjobs = 1; next }
+  enjobs && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { job = $1; sub(":", "", job); next }
+  /MARCAS_PATRON/ && /secrets/ && !(enjobs && (job in ok)) { print NR": "$0 }' "$1"; }
+{ enjob "$cic" "marcas"; enjob "$amc" "decidir fusionar"; } > "$lineas"
+[ -s "$lineas" ] && { sed 's/^/  /' "$lineas"; falla "MARCAS_PATRON fuera de los jobs que miran marcas (líneas de arriba)."; }
 
 # Cada job que nombra el token tiene "environment: automerge", y ningún otro job declara entorno.
 awk '
@@ -105,15 +130,21 @@ for linea in \
 done
 
 
-# 6. auto-merge.yml mira las marcas de herramientas con la misma expresión que check-marcas.sh (Sebastián, 04/12):
+# 6. auto-merge.yml mira las marcas de herramientas con el mismo patrón que check-marcas.sh (Sebastián, 04/12):
 #    al decidir (título, descripción y todos los commits) y otra vez justo antes de fusionar (título y descripción).
-patron=$(grep -E "^MARCAS='" "$(dirname "$0")/check-marcas.sh" | sed -E "s/^MARCAS='(.*)'$/\1/")
-[ -n "$patron" ] || falla "no encuentro MARCAS en check-marcas.sh."
-[ "$(grep -cF -- "marcas='$patron'" "$amc")" = "2" ] || falla "auto-merge.yml no mira las marcas con la expresión de check-marcas.sh ($patron), al decidir y antes de fusionar."
-[ "$(grep -c "marcas=" "$amc")" = "2" ] || falla "auto-merge.yml define las marcas más de dos veces o con otra expresión."
+#    El patrón llega en el secreto MARCAS_PATRON y no se escribe en el repo (Sebastián, 05/12): los dos fijan su
+#    SHA-256, que tiene que ser el mismo, y ninguno lo asigna a mano.
+hash=$(grep -E '^MARCAS_SHA256="\$\{MARCAS_SHA256:-[0-9a-f]{64}\}"$' "$(dirname "$0")/check-marcas.sh" | grep -oE '[0-9a-f]{64}')
+[ -n "$hash" ] || falla "no encuentro el SHA-256 del patrón en check-marcas.sh."
+[ "$(grep -cE "^      MARCAS_SHA256: $hash$" "$amc")" = "2" ] || falla "auto-merge.yml no fija en decidir y fusionar el SHA-256 del patrón de check-marcas.sh."
+[ "$(grep -c 'MARCAS_SHA256:' "$amc")" = "2" ] || falla "auto-merge.yml fija el SHA-256 del patrón más de dos veces."
+[ "$(grep -cF -- 'marcas="${MARCAS_PATRON:-}"' "$amc")" = "2" ] || falla "auto-merge.yml no toma las marcas del secreto MARCAS_PATRON al decidir y antes de fusionar."
+[ "$(grep -c 'marcas=' "$amc")" = "2" ] || falla "auto-merge.yml asigna las marcas de otra forma."
+grep -qE "^[[:space:]]*MARCAS=" "$(dirname "$0")/check-marcas.sh" && falla "check-marcas.sh asigna el patrón a mano."
+[ "$(grep -c 'El secreto MARCAS_PATRON no es el esperado' "$amc")" = "2" ] || falla "auto-merge.yml no comprueba el SHA-256 del secreto al decidir y antes de fusionar."
 grep -qF -- 'no "no se pudo leer la lista completa de commits' "$amc" || falla "auto-merge.yml ya no comprueba que lee todos los commits del PR."
 grep -qF -- 'lleva ahora una marca de herramientas' "$amc" || falla "auto-merge.yml ya no vuelve a mirar las marcas antes de fusionar."
-grep -qF -- 'grep -iE "$marcas" "$textos" > /dev/null && no' "$amc" || falla "auto-merge.yml ya no rechaza los PR con marcas."
+grep -qF -- '[ "$rc" = 1 ] || no "el PR #$numero lleva una marca de herramientas' "$amc" || falla "auto-merge.yml ya no rechaza los PR con marcas."
 grep -qE '^      JOBS_EN_VERDE:.*\bmarcas\b' "$amc" || falla "auto-merge.yml no exige el job marcas en verde (JOBS_EN_VERDE)."
 grep -qE '^  marcas:' "$cic" || falla "ci.yml no tiene el job marcas."
 

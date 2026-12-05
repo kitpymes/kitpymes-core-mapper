@@ -22,8 +22,9 @@ env:
   LIBRERIA: Kitpymes.Core.Mapper
 
 jobs:
-  # Ni los mensajes de commit de la rama ni sus autores llevan marcas de herramientas (Sebastián, 04/12).
-  # La descripción del PR la mira marcas-pr.yml, y la puerta de fusión lo vuelve a mirar todo antes de fusionar.
+  # Ni los commits de la rama, ni sus autores, ni los ficheros del repo llevan marcas de herramientas (Sebastián,
+  # 04/12 y 05/12). El patrón llega en el secreto MARCAS_PATRON (no se escribe en el repo); es el único secreto que
+  # nombra la ci, sólo en este job, y no es una credencial. La puerta de fusión lo vuelve a mirar todo antes de fusionar.
   marcas:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -36,14 +37,29 @@ jobs:
       - name: Comprobar el comprobador de marcas con sus casos malos
         run: bash .github/scripts/test-check-marcas.sh
 
-      - name: Sin marcas en los commits de la rama
+      - name: Sin marcas en los commits
+        env:
+          MARCAS_PATRON: ${{ secrets.MARCAS_PATRON }}
+          ANTES: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          base=$(git merge-base origin/master HEAD)
-          git log --format='%B%n%an %ae%n%cn %ce' "$base..HEAD" | bash .github/scripts/check-marcas.sh "los commits de la rama"
+          # En master, los commits que trae este push (una fusión a mano no pasa por la puerta); en una rama, los
+          # suyos frente a master.
+          # Lanzada a mano o primera subida a master: no hay push con el que comparar, se mira el último commit.
+          if [ "$GITHUB_REF" != refs/heads/master ]; then
+            rango=("$(git merge-base origin/master HEAD)..HEAD")
+          elif [ -z "$ANTES" ] || [ "$ANTES" = 0000000000000000000000000000000000000000 ]; then
+            rango=(-1 HEAD)
+          else
+            rango=("$ANTES..$GITHUB_SHA")
+          fi
+          git log --format='%B%n%an %ae%n%cn %ce' "${rango[@]}" | bash .github/scripts/check-marcas.sh "los commits"
 
-  # El primer commit de master sólo trae la pipeline, sin la librería: así no puede publicar nada
-  # antes del primer PR. Sin la librería, los demás jobs se omiten.
+      - name: Sin marcas en los ficheros del repo
+        env:
+          MARCAS_PATRON: ${{ secrets.MARCAS_PATRON }}
+        run: bash .github/scripts/check-marcas.sh --repo
+
   libreria:
     runs-on: ubuntu-latest
     outputs:

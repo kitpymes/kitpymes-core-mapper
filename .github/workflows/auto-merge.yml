@@ -30,10 +30,11 @@ name: auto-merge
 # una regla de la rama), el job falla en rojo y deja en el PR un comentario con la respuesta de GitHub.
 # Si la cabeza del PR cambió entre la decisión y la fusión (409), no es un fallo: decide la ci del commit nuevo.
 #
-# Separación (Sebastián, 27/11): este es el único workflow que nombra un secreto, y no descarga ni ejecuta
+# Separación (Sebastián, 27/11): este es el único workflow que nombra el token, y no descarga ni ejecuta
 # código de la rama (ni checkout, ni git, ni artefactos): sólo llama a la API de GitHub. El código de la rama
-# corre en ci.yml, que no tiene ningún secreto. Lo comprueba check-puerta-fusion.sh, y test-decision-puerta.sh
-# ejecuta el paso "Decidir si se fusiona" contra PRs falsos.
+# corre en ci.yml, que sólo nombra MARCAS_PATRON (el patrón de marcas, no una credencial) en el job marcas
+# (Sebastián, 05/12). Lo comprueba check-puerta-fusion.sh, y test-decision-puerta.sh ejecuta el paso
+# "Decidir si se fusiona" contra PRs falsos.
 #
 # workflow_run usa siempre la versión de este fichero que hay en master, no la de la rama.
 on:
@@ -72,11 +73,14 @@ jobs:
       RESULTADO_CI: ${{ github.event.workflow_run.conclusion }}
       # Jobs de ci que tienen que estar en verde de verdad (no omitidos). Cambia según el repo.
       JOBS_EN_VERDE: build-test pack-check mutation benchmark marcas
+      # SHA-256 del patrón de marcas (el mismo que check-marcas.sh): el patrón no se escribe en el repo.
+      MARCAS_SHA256: 5191ac416f703f3bdcf1ec1b9c6f9d84af3c6062a671b94edd8d6edb92ab62a2
     steps:
       - name: Decidir si se fusiona
         id: decidir
         env:
           GH_TOKEN: ${{ github.token }}
+          MARCAS_PATRON: ${{ secrets.MARCAS_PATRON }}
         run: |
           set -euo pipefail
           no() { echo "No se fusiona: $1"; echo "fusionar=false" >> "$GITHUB_OUTPUT"; exit 0; }
@@ -99,8 +103,13 @@ jobs:
           [ "$(jq -r '.draft' <<< "$pr")" = "false" ] || no "el PR #$numero es un borrador."
 
           # Ninguna marca de herramientas en el título, la descripción ni los commits del PR (Sebastián, 04/12).
-          # La misma expresión que .github/scripts/check-marcas.sh (lo comprueba check-puerta-fusion.sh).
-          marcas='(claude|anthropic)'
+          # El patrón llega en el secreto MARCAS_PATRON: sin él, con otro o con una expresión que no compila, falla
+          # (en rojo, con aviso en el PR), nunca fusiona sin haber mirado.
+          marcas="${MARCAS_PATRON:-}"
+          [ -n "$marcas" ] || { echo "::error::Falta el secreto MARCAS_PATRON." | tee -a "${respuesta:-/dev/null}"; exit 1; }
+          [ "$(printf '%s' "$marcas" | sha256sum | cut -d' ' -f1)" = "$MARCAS_SHA256" ] || { echo "::error::El secreto MARCAS_PATRON no es el esperado." | tee -a "${respuesta:-/dev/null}"; exit 1; }
+          rc=0; grep -E -- "$marcas" < /dev/null > /dev/null 2>&1 || rc=$?
+          [ "$rc" = 1 ] || { echo "::error::MARCAS_PATRON no es una expresión regular válida." | tee -a "${respuesta:-/dev/null}"; exit 1; }
           textos="$RUNNER_TEMP/textos-pr.txt"
           jq -r '.title, (.body // "")' <<< "$pr" > "$textos"
           commits="$RUNNER_TEMP/commits-pr.json"
@@ -112,7 +121,9 @@ jobs:
           [ "$(jq -s 'length' "$commits")" = "$total_commits" ] \
             || no "no se pudo leer la lista completa de commits del PR #$numero (tiene $total_commits)."
           jq -r '.commit | .message, .author.name, .author.email, .committer.name, .committer.email' "$commits" >> "$textos"
-          grep -iE "$marcas" "$textos" > /dev/null && no "el PR #$numero lleva una marca de herramientas en el título, la descripción o los commits."
+          rc=0; grep -iE -- "$marcas" "$textos" > /dev/null || rc=$?
+          [ "$rc" -le 1 ] || { echo "::error::No se pudieron mirar las marcas del PR #$numero."; exit 1; }
+          [ "$rc" = 1 ] || no "el PR #$numero lleva una marca de herramientas en el título, la descripción o los commits."
           [ "$RESULTADO_CI" = "success" ] || no "la ci del PR #$numero terminó en '$RESULTADO_CI'."
           [ "$(jq -r '.head.sha' <<< "$pr")" = "$SHA_CI" ] || no "el PR #$numero tiene commits más nuevos que el que pasó la ci."
           jq -e '.labels | map(.name) | index("espera-sebastian")' <<< "$pr" > /dev/null && no "el PR #$numero tiene la etiqueta espera-sebastian."
@@ -206,7 +217,7 @@ jobs:
         run: |
           gh pr comment "$NUMERO" --repo "$REPO" --body "La fusión automática ha fallado: $ESTA_EJECUCION
 
-          Falló el paso que decide si se fusiona (una llamada a la API), antes de intentar la fusión: no es cosa del token. Mientras, este PR se fusiona a mano."
+          Falló el paso que decide si se fusiona (una llamada a la API, o falta o no vale el secreto MARCAS_PATRON), antes de intentar la fusión: no es cosa del token. Mientras, este PR se fusiona a mano."
 
   # El único job que ve el token. No ejecuta nada de la rama: lee el PR y lo fusiona por la API.
   fusionar:
@@ -216,10 +227,12 @@ jobs:
     environment: automerge
     env:
       NUMERO: ${{ needs.decidir.outputs.numero }}
+      MARCAS_SHA256: 5191ac416f703f3bdcf1ec1b9c6f9d84af3c6062a671b94edd8d6edb92ab62a2
     steps:
       - name: Fusionar
         env:
           GH_TOKEN: ${{ secrets.AUTOMERGE_TOKEN }}
+          MARCAS_PATRON: ${{ secrets.MARCAS_PATRON }}
         run: |
           set -euo pipefail
           respuesta="$RUNNER_TEMP/respuesta-fusion.txt"
@@ -238,11 +251,19 @@ jobs:
           fi
 
           # El título y la descripción pudieron editarse mientras se decidía: se vuelven a mirar justo antes.
-          marcas='(claude|anthropic)'
+          # El patrón llega en el secreto MARCAS_PATRON: sin él, con otro o con una expresión que no compila, falla
+          # (en rojo, con aviso en el PR), nunca fusiona sin haber mirado.
+          marcas="${MARCAS_PATRON:-}"
+          [ -n "$marcas" ] || { echo "::error::Falta el secreto MARCAS_PATRON." | tee -a "${respuesta:-/dev/null}"; exit 1; }
+          [ "$(printf '%s' "$marcas" | sha256sum | cut -d' ' -f1)" = "$MARCAS_SHA256" ] || { echo "::error::El secreto MARCAS_PATRON no es el esperado." | tee -a "${respuesta:-/dev/null}"; exit 1; }
+          rc=0; grep -E -- "$marcas" < /dev/null > /dev/null 2>&1 || rc=$?
+          [ "$rc" = 1 ] || { echo "::error::MARCAS_PATRON no es una expresión regular válida." | tee -a "${respuesta:-/dev/null}"; exit 1; }
           if ! gh api "repos/$REPO/pulls/$NUMERO" --jq '.title, (.body // "")' > "$RUNNER_TEMP/textos-ahora.txt" 2>"$respuesta"; then
             cat "$respuesta"; exit 1
           fi
-          if grep -iE "$marcas" "$RUNNER_TEMP/textos-ahora.txt" > /dev/null; then
+          rc=0; grep -iE -- "$marcas" "$RUNNER_TEMP/textos-ahora.txt" > /dev/null || rc=$?
+          [ "$rc" -le 1 ] || { echo "::error::No se pudieron volver a mirar las marcas del PR #$NUMERO."; exit 1; }
+          if [ "$rc" = 0 ]; then
             echo "No se fusiona: el PR #$NUMERO lleva ahora una marca de herramientas en el título o la descripción."
             exit 0
           fi
@@ -267,6 +288,7 @@ jobs:
           respuesta="$RUNNER_TEMP/respuesta-fusion.txt"
           detalle=$(head -c 1500 "$respuesta" 2>/dev/null || echo "Sin respuesta: ver la ejecución.")
           case "$detalle" in
+            *"MARCAS_PATRON"*) causa="Falta o no vale el secreto MARCAS_PATRON del repo (el patrón de marcas)." ;;
             *"HTTP 401"*|*"Falta el secreto"*|*"Bad credentials"*) causa="El token falta, ha caducado o no vale: hay que crear uno nuevo y guardarlo en el secreto AUTOMERGE_TOKEN del entorno automerge." ;;
             *"HTTP 403"*|*"HTTP 404"*) causa="El token no tiene permisos sobre este repo (o una regla de la rama lo impide)." ;;
             *) causa="GitHub ha rechazado la fusión (conflicto al hacer rebase, una regla de la rama u otro motivo): ver la respuesta." ;;
