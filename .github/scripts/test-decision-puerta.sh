@@ -18,6 +18,9 @@ awk '
   dentro && /^      - / { exit }
   dentro { sub(/^          /, ""); print }' "$am" > "$tmp/decidir.sh"
 [ -s "$tmp/decidir.sh" ] || { echo "::error::No encuentro el paso 'Decidir si se fusiona' en auto-merge.yml."; exit 2; }
+# El patrón de marcas de verdad es un secreto y no se escribe en el repo: la prueba usa uno inventado, con su SHA-256.
+patron_prueba='(zzmarca|otra-marca)'
+hash_prueba=$(printf '%s' "$patron_prueba" | sha256sum | cut -d' ' -f1)
 jobs_en_verde=$(grep -oP '^      JOBS_EN_VERDE:\s*\K.*' "$am")
 [ -n "$jobs_en_verde" ] || { echo "::error::No encuentro JOBS_EN_VERDE en auto-merge.yml."; exit 2; }
 
@@ -83,6 +86,7 @@ ejecutar() {   # ejecutar <carpeta de datos>: deja la salida en salida.txt y lo 
   local d="$1"; : > "$d/salida.out"
   ( cd "$d" && DATOS="$d" PATH="$tmp/bin:$PATH" REPO=kitpymes/prueba RAMA=rama SHA_CI=abc123 RUN_CI=1 \
       RESULTADO_CI="${RESULTADO:-success}" JOBS_EN_VERDE="$jobs_en_verde" GITHUB_OUTPUT="$d/salida.out" RUNNER_TEMP="$d" \
+      MARCAS_PATRON="${SECRETO-$patron_prueba}" MARCAS_SHA256="${HASH-$hash_prueba}" \
       bash "$tmp/decidir.sh" ) > "$d/salida.txt" 2>&1
   echo $? > "$d/codigo"
 }
@@ -98,6 +102,17 @@ caso() {   # caso <nombre> <fusiona: true|false> <texto que tiene que salir> [co
     echo "::error::Caso '$1': no deja el comentario '$4'."; mal=1
   else
     echo "Caso '$1': fusionar=$2 por '$3'."
+  fi
+}
+
+caso_rojo() {   # caso_rojo <nombre> <texto que tiene que salir>: el paso falla (en rojo) y no decide fusionar
+  ejecutar "$d"
+  if [ "$(cat "$d/codigo")" = 0 ] || grep -q '^fusionar=true' "$d/salida.out"; then
+    cat "$d/salida.txt"; echo "::error::Caso '$1': no falla (salida $(cat "$d/codigo"))."; mal=1
+  elif ! grep -qF -- "$2" "$d/salida.txt"; then
+    cat "$d/salida.txt"; echo "::error::Caso '$1': falla, pero no por '$2'."; mal=1
+  else
+    echo "Caso '$1': en rojo por '$2'."
   fi
 }
 
@@ -184,16 +199,24 @@ nuevo; echo '[]' > "$d/lista.json"; caso 'sin PR' false 'no tiene un PR abierto'
 
 # Marcas de herramientas: en el título, la descripción, un mensaje o un autor de commit (Sebastián, 04/12).
 K='lleva una marca de herramientas'
-nuevo; jq '.title = "feat: algo (Claude)"' "$d/pr.json" > "$d/x" && mv "$d/x" "$d/pr.json"; jq -s 'map(del(.commits, .changed_files))' "$d/pr.json" > "$d/lista.json"
+nuevo; jq '.title = "feat: algo (ZZMarca)"' "$d/pr.json" > "$d/x" && mv "$d/x" "$d/pr.json"; jq -s 'map(del(.commits, .changed_files))' "$d/pr.json" > "$d/lista.json"
        caso 'marca en el título' false "$K"
-nuevo; jq '.body = "texto\n\nGenerated with Claude Code"' "$d/pr.json" > "$d/x" && mv "$d/x" "$d/pr.json"; jq -s 'map(del(.commits, .changed_files))' "$d/pr.json" > "$d/lista.json"
+nuevo; jq '.body = "texto\n\nhecho con otra-marca"' "$d/pr.json" > "$d/x" && mv "$d/x" "$d/pr.json"; jq -s 'map(del(.commits, .changed_files))' "$d/pr.json" > "$d/lista.json"
        caso 'marca en la descripción' false "$K"
-nuevo; jq '.[0].commit.message += "\n\nCo-Authored-By: x <noreply@anthropic.com>"' "$d/commits.json" > "$d/x" && mv "$d/x" "$d/commits.json"
+nuevo; jq '.[0].commit.message += "\n\nCo-Authored-By: x <noreply@zzmarca.example>"' "$d/commits.json" > "$d/x" && mv "$d/x" "$d/commits.json"
        caso 'marca en un commit' false "$K"
-nuevo; jq '.[0].commit.author.name = "claude"' "$d/commits.json" > "$d/x" && mv "$d/x" "$d/commits.json"
+nuevo; jq '.[0].commit.author.name = "zzmarca"' "$d/commits.json" > "$d/x" && mv "$d/x" "$d/commits.json"
        caso 'marca en el autor' false "$K"
 nuevo; jq '.commits = 2' "$d/pr.json" > "$d/x" && mv "$d/x" "$d/pr.json"; jq -s 'map(del(.commits, .changed_files))' "$d/pr.json" > "$d/lista.json"
        caso 'lista de commits incompleta' false 'no se pudo leer la lista completa de commits'
+
+# Sin el secreto, con otro o con una expresión que no compila, el paso falla: nunca fusiona sin haber mirado.
+nuevo; SECRETO='' caso_rojo 'sin el secreto' 'Falta el secreto MARCAS_PATRON'
+nuevo; SECRETO='(otra)' caso_rojo 'otro secreto' 'no es el esperado'
+nuevo; SECRETO='(zz' HASH=$(printf '%s' '(zz' | sha256sum | cut -d' ' -f1) caso_rojo 'expresión inválida' 'no es una expresión regular válida'
+if grep -qiF -- "$patron_prueba" "$d/salida.txt" "$d/comentarios.txt" 2>/dev/null; then
+  echo "::error::La salida del paso enseña el patrón."; mal=1
+fi
 
 # El comentario no se repite si ya está.
 nuevo; anade "$d" '{"filename": ".github/workflows/ci.yml", "status": "modified", "patch": "x"}'
@@ -219,7 +242,10 @@ if [ -z "${PRUEBA_DE_LA_PRUEBA:-}" ]; then
   romper 'sin la mayor' 's#if \[ "${despues%%.\*}" != "${antes%%.\*}" \]; then#if false; then#' 'sube la mayor'
   romper 'sin lista blanca de MSBuild' 's#if \[ -n "$fueradelista" \]; then#if false; then#' 'versión con condición'
   romper 'MSBuild sin patch null' 's#.status != "modified" or .patch == null#.status == "nada"#' 'props sin diff'
-  romper 'sin mirar las marcas' 's#grep -iE "$marcas" "$textos" > /dev/null \&\& no#true \&\& true#' 'marca en el título'
+  romper 'sin mirar las marcas' 's#\[ "$rc" = 1 \] || no "el PR \#$numero lleva#true || no "el PR \#$numero lleva#' 'marca en el título'
+  romper 'sin mirar el secreto' 's#\[ -n "$marcas" \] ||#true ||#' 'sin el secreto'
+  romper 'sin mirar el SHA-256' 's#= "$MARCAS_SHA256" \] ||#= "$MARCAS_SHA256" ] || true ||#' 'otro secreto'
+  romper 'sin validar la expresión' 's#\[ "$rc" = 1 \] || { echo "::error::MARCAS_PATRON#true || { echo "::error::MARCAS_PATRON#' 'expresión inválida'
   romper 'sin todos los commits' 's#|| no "no se pudo leer la lista completa de commits#|| echo "#' 'lista de commits incompleta'
   romper 'sin lista completa' 's#|| no "no se pudo leer la lista completa de ficheros#|| echo "no se pudo leer la lista completa de ficheros#' 'lista de ficheros incompleta'
 fi
