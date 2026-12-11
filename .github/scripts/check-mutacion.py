@@ -1,7 +1,10 @@
-"""Falla si la puntuación de mutación de algún informe de Stryker está por debajo del umbral.
+"""Falla si la puntuación de mutación de algún informe de Stryker está por debajo del umbral,
+o si no hay exactamente un informe por cada proyecto mutado.
 
-Uso: python check-mutacion.py <umbral> <informe.json> [<informe.json> ...]
+Uso: python check-mutacion.py <umbral> <esperados> <informe.json> [<informe.json> ...]
 
+<esperados> es el número de proyectos que se han mutado: si falta algún informe, no se da por
+bueno (un informe que no se genera no puede pasar en verde).
 La puntuación es la de Stryker: (Killed + Timeout) / (Killed + Timeout + Survived + NoCoverage).
 Los mutantes que no compilan o que se ignoran no cuentan.
 """
@@ -28,10 +31,16 @@ def score(path):
 
 def main(args):
     if len(args) < 2:
-        raise SystemExit("Uso: check-mutacion.py <umbral> <informe.json> [...]")
+        raise SystemExit("Uso: check-mutacion.py <umbral> <esperados> <informe.json> [...]")
     threshold = float(args[0])
+    expected = int(args[1])
+    paths = args[2:]
+    if expected < 1:
+        raise SystemExit("No se ha mutado ningún proyecto: no hay nada que comprobar.")
+    if len(paths) != expected:
+        raise SystemExit(f"Se esperaban {expected} informes de mutación y hay {len(paths)}.")
     failed = False
-    for path in args[1:]:
+    for path in paths:
         value = score(path)
         ok = value >= threshold
         failed |= not ok
