@@ -261,8 +261,11 @@ jobs:
           fi
           echo "Detectado, como se esperaba."
 
-  # En cada rama, tests de mutación con Stryker.NET: un mutante que sobrevive es un test que falta.
-  # Para la pipeline por debajo del 80 %, con --break-at y además sobre el informe (probado contra informes falsos).
+  # En cada rama, tests de mutación con Stryker.NET: mide si los tests detectan fallos metidos
+  # a propósito. Un mutante que sobrevive es un test que falta. La puntuación sale en el resumen.
+  # Umbral (Sebastián, 11/12): el de mutacion-umbral.txt. Empieza en la nota de hoy redondeada hacia
+  # abajo (la del proyecto más bajo) y sólo puede subir. El fichero está fuera de .github para que un
+  # PR que lo sube se fusione solo; la comprobación de que no baja está aquí, y esto sólo lo fusiona Sebastián.
   mutation:
     needs: libreria
     if: needs.libreria.outputs.existe == 'true' && github.ref != 'refs/heads/master'
@@ -271,13 +274,24 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
 
-      - name: Probar la comprobación del umbral de mutación
-        run: bash .github/scripts/test-check-mutacion.sh
+      # Las comprobaciones del umbral se prueban antes contra casos malos.
+      - name: Probar las comprobaciones del umbral de mutación
+        run: |
+          bash .github/scripts/test-check-mutacion.sh
+          bash .github/scripts/test-check-umbral-mutacion.sh
+
+      - name: Umbral de mutación (no baja respecto a master)
+        id: umbral
+        run: |
+          valor=$(bash .github/scripts/check-umbral-mutacion.sh mutacion-umbral.txt origin/master)
+          echo "Umbral de mutación: $valor %"
+          echo "valor=$valor" >> "$GITHUB_OUTPUT"
 
       - name: Instalar Stryker.NET
         run: dotnet tool install -g dotnet-stryker --version 5.1.0
@@ -285,14 +299,24 @@ jobs:
       # Los mutantes los pueden matar los dos proyectos de tests: los de la librería y los de EF Core.
       - name: Mutación
         working-directory: Kitpymes.Core.Mapper.Tests
-        run: >-
-          dotnet stryker --project Kitpymes.Core.Mapper.csproj
-          --test-project Kitpymes.Core.Mapper.Tests.csproj
-          --test-project ../tests/Kitpymes.Core.Mapper.Tests.EntityFrameworkCore/Kitpymes.Core.Mapper.Tests.EntityFrameworkCore.csproj
-          --reporter markdown --reporter json --reporter progress --break-at 80 --output ../mutacion/mapper
+        env:
+          UMBRAL: ${{ steps.umbral.outputs.valor }}
+        run: |
+          mkdir -p ../mutacion
+          dotnet stryker --project Kitpymes.Core.Mapper.csproj \
+            --test-project Kitpymes.Core.Mapper.Tests.csproj \
+            --test-project ../tests/Kitpymes.Core.Mapper.Tests.EntityFrameworkCore/Kitpymes.Core.Mapper.Tests.EntityFrameworkCore.csproj \
+            --reporter markdown --reporter json --reporter progress --break-at "$UMBRAL" --output ../mutacion/mapper
+          echo 1 > ../mutacion/proyectos
 
-      - name: Umbral de mutación (80 %)
-        run: python3 .github/scripts/check-mutacion.py 80 $(find mutacion -name mutation-report.json)
+      # Además de --break-at, el umbral se comprueba sobre los informes: si no hay ningún proyecto
+      # mutado, falta un informe o un informe no cuenta ningún mutante, falla en vez de pasar en verde.
+      - name: Umbral de mutación sobre los informes
+        env:
+          UMBRAL: ${{ steps.umbral.outputs.valor }}
+        run: |
+          mapfile -t informes < <(find mutacion -name mutation-report.json)
+          python3 .github/scripts/check-mutacion.py "$UMBRAL" "$(cat mutacion/proyectos)" "${informes[@]}"
 
       - name: Resumen
         if: always()
