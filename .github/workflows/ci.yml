@@ -365,6 +365,28 @@ jobs:
         if: always()
         run: find BenchmarkDotNet.Artifacts -name '*-report-github.md' -exec cat {} + | tee -a "$GITHUB_STEP_SUMMARY" || true
 
+  # Compatibilidad entre librerías (11/12): los paquetes de esta rama con los publicados de las demás, al día y con las
+  # dependencias mínimas, comprobado con compat-check sobre los binarios (.github/compat). Ve lo que daría MissingMethodException o
+  # TypeLoadException al ejecutar, que compilar no ve. Primero sus casos malos, que tienen que fallar por su motivo.
+  compatibilidad:
+    needs: libreria
+    if: needs.libreria.outputs.existe == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Casos malos (Shared 3.0.0 con EntityFramework 2.3.0 y Security 2.7.0, y con Api 2.2.0 sola)
+        run: bash .github/compat/test-compat.sh
+
+      - name: Compatibilidad con las publicadas, al día y con las mínimas
+        run: bash .github/compat/compat.sh
+
   # Empaqueta sin permisos ni credenciales (ejecuta MSBuild del repo) y deja los paquetes para publish.
   pack:
     # Sólo en master y sólo si los tests han pasado.

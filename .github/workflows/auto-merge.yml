@@ -72,7 +72,7 @@ jobs:
       RUN_CI: ${{ github.event.workflow_run.id }}
       RESULTADO_CI: ${{ github.event.workflow_run.conclusion }}
       # Jobs de ci que tienen que estar en verde de verdad (no omitidos). Cambia según el repo.
-      JOBS_EN_VERDE: build-test pack-check mutation benchmark marcas
+      JOBS_EN_VERDE: build-test pack-check mutation benchmark compatibilidad marcas
       # SHA-256 del patrón de marcas (el mismo que check-marcas.sh): el patrón no se escribe en el repo.
       MARCAS_SHA256: 5191ac416f703f3bdcf1ec1b9c6f9d84af3c6062a671b94edd8d6edb92ab62a2
     steps:
