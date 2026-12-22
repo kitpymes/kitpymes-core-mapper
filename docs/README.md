@@ -2,7 +2,7 @@
 
 **Mapeo explícito para .NET 10, sin reflexión.** Cada mapeo es una clase escrita a mano y registrada en la inyección de dependencias. Para EF Core, la proyección es una expresión que se traduce a SQL. Una proyección puede usar otra dentro.
 
-- `IMapper<TSource, TDestination>`: mapea en memoria (`Map`).
+- `IMapper<TSource, TDestination>`: mapea en memoria (`Map`, y `MapAll` para una colección).
 - `IProjection<TSource, TDestination>`: proyecta un `IQueryable` (`Selector`, una expresión).
 - Depende sólo de `Microsoft.Extensions.DependencyInjection.Abstractions`. No trae ASP.NET Core.
 
