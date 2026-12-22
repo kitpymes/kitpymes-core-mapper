@@ -28,6 +28,7 @@ public static class Uso
     public static void B03() => new Hereda03().Llama();
     public static void B04() => De04("x");
     public static void B05() => _ = new Hereda05();
+    public static void B06() => ((IExtiende06)new Implementa06()).Llama();
     static void De15<T>(T x) => new M15Generico<T>().M(x);
     static void De04<T>(T x) { var a = new B04Generico<T> { P = x }; a.M(x, 1); }
 }
@@ -36,6 +37,8 @@ class Implementa07 : IM07InterfazCrece { public void M() { } }
 class Hereda08 : M08AbstractoNuevo { }
 class Hereda05 : B05AbstractaHeredada { }
 class Hereda12 : M12Sellada { }
+interface IExtiende06 : IB06Protegida { void Llama() => M(); }
+class Implementa06 : IExtiende06 { }
 class Implementa02 : IB02ConImplementacion { public void M() { } }
 class Hereda03 : B03Protegido { public void Llama() => M(); }
 

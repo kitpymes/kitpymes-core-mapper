@@ -31,3 +31,4 @@ public interface IB02ConImplementacion { void M(); }
 public class B03Protegido { protected void M() { } }
 public class B05AbstractaHeredada { }
 public class B04Generico<X> { public X? P { get; set; } public void M<Y>(X x, Y y) { } }
+public interface IB06Protegida { protected int M() => 1; }

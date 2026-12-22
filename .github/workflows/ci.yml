@@ -381,7 +381,7 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Casos malos (Shared 3.0.0 con EntityFramework 2.3.0 y Security 2.7.0, y con Api 2.2.0 sola)
+      - name: Casos malos (Shared 3.0.0 con EntityFramework 2.3.0 y Security 2.7.0, con Api 2.2.0 sola, y Logger.Abstractions 3.0.0 con Api 2.3.0)
         run: bash .github/compat/test-compat.sh
 
       - name: Compatibilidad con las publicadas, al día y con las mínimas
@@ -525,7 +525,10 @@ jobs:
       - name: Crear etiqueta y release en GitHub
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file paquetes/notas.md
+        run: |
+          previa=()
+          if [[ "$VERSION" == *-* ]]; then previa=(--prerelease); fi
+          gh release create "v$VERSION" "${previa[@]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file paquetes/notas.md
 
   # Lanzado a mano en master (Actions → ci → Run workflow): comprueba que nuget.org da la clave a este repo con el
   # entorno nuget, sin publicar nada. Sustituye a nuget-policy, que pedía id-token en cada rama.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Casos malos de compat.sh en cada ejecución (regla: una comprobación de la ci se demuestra fallando por su motivo).
 # Primero, cada forma de romper que tiene que ver compat-check (casos/): una librería pequeña en dos versiones y quien la
-# usa. Después, dos fallos reales con versiones publicadas y fijas. Cada uno tiene que dar exactamente sus fallos.
+# usa. Después, tres fallos reales con versiones publicadas y fijas. Cada uno tiene que dar exactamente sus fallos.
 set -euo pipefail
 raiz=$(git rev-parse --show-toplevel)
 # shellcheck source=/dev/null
@@ -78,3 +78,9 @@ malo al-dia 3 "Kitpymes.Core.Shared=[3.0.0]" "Kitpymes.Core.EntityFramework=[2.3
 # Con las dependencias mínimas: Api 2.2.0 trae Results 1.0.1, que también llama a ToIsNullOrAny.
 malo minimas 1 "Kitpymes.Core.Shared=[3.0.0]" "Kitpymes.Core.Api=[2.2.0]" -- \
   "Kitpymes.Core.Results: falta el método $V.ToIsNullOrAny"
+
+# Un paquete solo: Api 2.3.0 traía Logger 2.1.0 entero, y quien subía sólo Logger.Abstractions perdía los tipos que quitó
+# la 3.0.0. Con los tres a la vez no se ve.
+malo un-paquete 7 "Kitpymes.Core.Api=[2.3.0]" "Kitpymes.Core.Logger.Abstractions=[3.0.0]" -- \
+  "Kitpymes.Core.Logger.Serilog: falta el tipo Kitpymes.Core.Logger.Abstractions.ILogger " \
+  "Kitpymes.Core.Logger: falta el tipo Kitpymes.Core.Logger.Abstractions.ILoggerService"

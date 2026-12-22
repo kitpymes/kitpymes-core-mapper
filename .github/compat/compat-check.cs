@@ -4,6 +4,7 @@
 // ejecutar. No ejecuta código de las librerías.
 // No ve: cambios de comportamiento o del valor de una constante, una interfaz que un tipo deja de implementar, un tipo
 // que deja de cumplir la restricción de un genérico que no es de otra librería Kitpymes, ni la propiedad de un atributo.
+// Tampoco un miembro que pasa a protegido si quien lo usa no hereda y otra clase de su mismo ensamblado, sí.
 // La monta comun.sh en una carpeta temporal. Uso: compat-check <carpeta> [prefijo]. Sale con 1 si falta algo, con 2 si no hay nada que comprobar.
 using System.Reflection;
 using System.Reflection.Emit;
@@ -168,6 +169,10 @@ bool Hereda(Assembly desde, Type declara)
     foreach (var t in tipos)
         for (var b = t?.BaseType; b is not null; b = b.BaseType)
             if ((b.IsGenericType ? b.GetGenericTypeDefinition() : b) == d) return true;
+    // Lo protegido de una interfaz lo ven las interfaces que la extienden.
+    if (d.IsInterface)
+        foreach (var t in tipos)
+            if (t?.GetInterfaces().Any(i => (i.IsGenericType ? i.GetGenericTypeDefinition() : i) == d) == true) return true;
     return false;
 }
 

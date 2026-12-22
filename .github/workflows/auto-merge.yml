@@ -201,6 +201,11 @@ jobs:
               comentar "<!-- auto-merge:version-mayor -->" "Este PR cambia la versión mayor ($antes → $despues): no se fusiona solo. Lo fusiona Sebastián."
               no "el PR #$numero cambia la versión mayor ($antes → $despues)."
             fi
+            # De 3.0.0-preview.1 a 3.0.0 no cambia la mayor, y es cuando la mayor sale de verdad.
+            if [[ "$antes$despues" == *-* ]]; then
+              comentar "<!-- auto-merge:version-previa -->" "Este PR publica una versión previa o la definitiva que la sigue ($antes → $despues): no se fusiona solo. Lo fusiona Sebastián."
+              no "el PR #$numero entra o sale de una versión previa ($antes → $despues)."
+            fi
             echo "Versión $antes → $despues."
           else
             echo "La versión no cambia."

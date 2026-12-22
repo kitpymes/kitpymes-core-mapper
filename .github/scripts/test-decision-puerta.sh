@@ -134,6 +134,10 @@ nuevo; props "$d" '@@ -5,3 +5,3 @@\n-        <Version>2.1.0</Version>\n+        
        caso 'sube la mayor' false 'cambia la versión mayor (2.1.0 → 3.0.0)' '<!-- auto-merge:version-mayor -->'
 nuevo; props "$d" '@@ -5,3 +5,3 @@\n-        <Version>2.1.0</Version>\n+        <Version>1.9.0</Version>'
        caso 'baja la mayor' false 'cambia la versión mayor (2.1.0 → 1.9.0)'
+nuevo; props "$d" '@@ -5,3 +5,3 @@\n-        <Version>3.0.0-preview.1</Version>\n+        <Version>3.0.0</Version>'
+       caso 'de la previa a la definitiva' false 'entra o sale de una versión previa (3.0.0-preview.1 → 3.0.0)' '<!-- auto-merge:version-previa -->'
+nuevo; props "$d" '@@ -5,3 +5,3 @@\n-        <Version>2.1.0</Version>\n+        <Version>2.2.0-preview.1</Version>'
+       caso 'una previa de menor' false 'entra o sale de una versión previa (2.1.0 → 2.2.0-preview.1)'
 nuevo; props "$d" '@@ -5,2 +5,1 @@\n-        <Version>2.1.0</Version>'
        caso 'quita la versión' false 'no tiene exactamente una <Version> quitada y una puesta'
 nuevo; props "$d" '@@ -5,2 +5,3 @@\n-        <Version>2.1.0</Version>\n+        <Version>2.2.0</Version>\n+        <Version>3.0.0</Version>'
@@ -240,6 +244,7 @@ if [ -z "${PRUEBA_DE_LA_PRUEBA:-}" ]; then
   }
   romper 'sin filtro de .github' 's#any(test("^\\\\.github/#any(test("^\\\\.nada/#' 'toca la puerta'
   romper 'sin la mayor' 's#if \[ "${despues%%.\*}" != "${antes%%.\*}" \]; then#if false; then#' 'sube la mayor'
+  romper 'sin mirar las previas' 's#if \[\[ "$antes$despues" == \*-\* \]\]; then#if false; then#' 'de la previa a la definitiva'
   romper 'sin lista blanca de MSBuild' 's#if \[ -n "$fueradelista" \]; then#if false; then#' 'versión con condición'
   romper 'MSBuild sin patch null' 's#.status != "modified" or .patch == null#.status == "nada"#' 'props sin diff'
   romper 'sin mirar las marcas' 's#\[ "$rc" = 1 \] || no "el PR \#$numero lleva#true || no "el PR \#$numero lleva#' 'marca en el título'

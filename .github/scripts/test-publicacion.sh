@@ -70,6 +70,10 @@ caso() {   # caso <nombre> <pasa: si|no> [texto del error]
 nuevo; caso 'paquetes buenos' si
 nuevo; printf '<Project>\n  <PropertyGroup>\n    <Version>2.1.0</Version>\r\n  </PropertyGroup>\n</Project>\n' > "$d/Pack.Build.props"
        caso 'props con CRLF' si
+nuevo; sed -i 's/2\.1\.0/3.0.0-preview.1/' "$d/Pack.Build.props"; version=3.0.0-preview.1; rm "$d"/paquetes/*.nupkg
+       paquete "$d/paquetes" Kitpymes.Core.Prueba.3.0.0-preview.1.nupkg Kitpymes.Core.Prueba 3.0.0-preview.1
+       paquete "$d/paquetes" Kitpymes.Core.Prueba.Abstractions.3.0.0-preview.1.nupkg Kitpymes.Core.Prueba.Abstractions 3.0.0-preview.1
+       caso 'versión previa' si
 nuevo; version=2.2.0; caso 'pack dice otra versión' no 'pack dice 2.2.0 y Pack.Build.props 2.1.0'
 nuevo; printf '<Project>\n    <Version Condition="true">3.0.0</Version>\n</Project>\n' > "$d/Pack.Build.props"
        caso 'versión con condición' no 'no tiene exactamente una <Version> legible'
